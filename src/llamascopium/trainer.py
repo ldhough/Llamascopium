@@ -71,6 +71,7 @@ class TrainerConfig(BaseConfig):
         ),
     ] = Field(default=torch.bfloat16, exclude=True, validate_default=False)
     sparsity_loss_type: Literal["power", "tanh", "tanh-quad", None] = None
+    reconstruction_loss_type: Literal["modern", "historical"] = "modern"
     tanh_stretch_coefficient: float = 4.0
     frequency_scale: float = 0.01
     p: int = 1
@@ -102,6 +103,7 @@ class TrainerConfig(BaseConfig):
     lr_cool_down_steps: int | float = 0.2
     jumprelu_lr_factor: float = 1.0
     clip_grad_norm: float = 0.0
+    clip_grad_norm_type: Literal["rms", "global"] = "rms"
     feature_sampling_window: int = 1000
     total_training_tokens: int = 300_000_000
 
@@ -499,6 +501,7 @@ class Trainer:
 
         ctx = sae.compute_loss(
             batch,
+            reconstruction_loss_type=self.cfg.reconstruction_loss_type,
             sparsity_loss_type=self.cfg.sparsity_loss_type,
             tanh_stretch_coefficient=self.cfg.tanh_stretch_coefficient,
             p=self.cfg.p,
@@ -640,6 +643,7 @@ class Trainer:
                                 if param.grad is not None and "log_jumprelu_threshold" not in name
                             ],
                             max_norm=self.cfg.clip_grad_norm if self.cfg.clip_grad_norm > 0 else math.inf,
+                            norm_type=self.cfg.clip_grad_norm_type,
                         )
 
                     if not self.cfg.skip_metrics_calculation:

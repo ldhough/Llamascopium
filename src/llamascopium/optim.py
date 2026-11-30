@@ -257,36 +257,42 @@ class SparseAdam(Optimizer):
 def compute_grad_norm(
     params: Iterable[torch.nn.Parameter],
     device_mesh: DeviceMesh | None = None,
+    norm_type: str = "rms",
 ) -> torch.Tensor:
     gradients = [
         p.grad.to_local() if isinstance(p.grad, DTensor) else p.grad for p in list(params) if p.grad is not None
     ]
     assert len(gradients) > 0, "No gradients found"
 
-    local_total_norm = torch.stack([g.norm(2) for g in gradients]).norm(2)
-    local_nonzero_count = cast(torch.Tensor, sum((g != 0).sum() for g in gradients))
+    if norm_type not in ("rms", "global"):
+        raise ValueError("Expected rms or global gradient norm")
+    local_total_norm = torch.stack([(g.float() if norm_type == "global" else g).norm(2) for g in gradients]).norm(2)
+    local_nonzero_count = (cast(torch.Tensor, sum((g != 0).sum() for g in gradients))
+                           if norm_type == "rms" else None)
 
     if device_mesh is not None:
         local_sq_norm = local_total_norm.square()
         dist.all_reduce(local_sq_norm, op=dist.ReduceOp.SUM, group=device_mesh.get_group("model"))
-        dist.all_reduce(local_nonzero_count, op=dist.ReduceOp.SUM, group=device_mesh.get_group("model"))
+        if local_nonzero_count is not None:
+            dist.all_reduce(local_nonzero_count, op=dist.ReduceOp.SUM, group=device_mesh.get_group("model"))
         total_norm = local_sq_norm.sqrt()
     else:
         total_norm = local_total_norm
 
-    return total_norm / local_nonzero_count.sqrt()
+    return total_norm if local_nonzero_count is None else total_norm / local_nonzero_count.sqrt()
 
 
 def clip_grad_norm(
     params: Iterable[torch.nn.Parameter],
     max_norm: float,
     device_mesh: DeviceMesh | None = None,
+    norm_type: str = "rms",
 ) -> torch.Tensor:
     params = list(params)
-    grad_norm = compute_grad_norm(params, device_mesh)
-    if item(grad_norm) > max_norm:
+    grad_norm = compute_grad_norm(params, device_mesh, norm_type)
+    if norm_type == "global" or item(grad_norm) > max_norm:
         for p in params:
             if p.grad is not None:
-                p.grad.mul_(max_norm / (item(grad_norm) + 1e-6))
+                p.grad.mul_(min(1., max_norm / (item(grad_norm) + 1e-6)))
 
     return grad_norm

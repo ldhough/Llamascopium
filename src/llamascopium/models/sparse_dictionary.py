@@ -850,6 +850,7 @@ class SparseDictionary(HookedRootModule, ABC):
         ) = None,
         *,
         sparsity_loss_type: Literal["power", "tanh", "tanh-quad", None] = None,
+        reconstruction_loss_type: Literal["modern", "historical"] = "modern",
         tanh_stretch_coefficient: float = 4.0,
         frequency_scale: float = 0.01,
         p: int = 1,
@@ -878,8 +879,19 @@ class SparseDictionary(HookedRootModule, ABC):
             reconstructed = self.decode(feature_acts, **decoder_kwargs)
 
         with timer.time("loss_calculation"):
-            l_rec = (reconstructed - label).pow(2).sum(dim=-1)
-            l_rec, _ = apply_token_mask(l_rec, self.specs.loss(l_rec), batch.get("mask"), "mean")
+            errors = (reconstructed - label).pow(2)
+            if reconstruction_loss_type == "historical":
+                # October 2024 Llama Scope: mean over dimensions after token weighting.
+                if batch.get("mask") is not None and not bool(batch["mask"].all()):
+                    raise ValueError("Historical loss expects already-filtered valid tokens")
+                norm = (label - label.mean(dim=0, keepdim=True)).pow(2).sum(dim=-1, keepdim=True)
+                errors = errors / norm.clamp(min=1e-8).sqrt()
+                l_rec = errors.mean()
+            elif reconstruction_loss_type == "modern":
+                l_rec = errors.sum(dim=-1)
+                l_rec, _ = apply_token_mask(l_rec, self.specs.loss(l_rec), batch.get("mask"), "mean")
+            else:
+                raise ValueError(f"Unknown reconstruction loss: {reconstruction_loss_type}")
             loss_dict: dict[str, Optional[torch.Tensor]] = {
                 "l_rec": l_rec,
             }
