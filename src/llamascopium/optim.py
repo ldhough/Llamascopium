@@ -258,6 +258,7 @@ def compute_grad_norm(
     params: Iterable[torch.nn.Parameter],
     device_mesh: DeviceMesh | None = None,
     norm_type: str = "rms",
+    upcast_grads: bool = True,
 ) -> torch.Tensor:
     gradients = [
         p.grad.to_local() if isinstance(p.grad, DTensor) else p.grad for p in list(params) if p.grad is not None
@@ -266,7 +267,9 @@ def compute_grad_norm(
 
     if norm_type not in ("rms", "global"):
         raise ValueError("Expected rms or global gradient norm")
-    local_total_norm = torch.stack([(g.float() if norm_type == "global" else g).norm(2) for g in gradients]).norm(2)
+    norms = [(g.float() if norm_type == "global" and upcast_grads else g).norm(2) for g in gradients]
+    # Keep global scalar accumulation in FP32; no full-gradient cast when disabled.
+    local_total_norm = torch.stack([n.float() for n in norms] if norm_type == "global" else norms).norm(2)
     local_nonzero_count = (cast(torch.Tensor, sum((g != 0).sum() for g in gradients))
                            if norm_type == "rms" else None)
 
@@ -287,9 +290,10 @@ def clip_grad_norm(
     max_norm: float,
     device_mesh: DeviceMesh | None = None,
     norm_type: str = "rms",
+    upcast_grads: bool = True,
 ) -> torch.Tensor:
     params = list(params)
-    grad_norm = compute_grad_norm(params, device_mesh, norm_type)
+    grad_norm = compute_grad_norm(params, device_mesh, norm_type, upcast_grads)
     if norm_type == "global" or item(grad_norm) > max_norm:
         for p in params:
             if p.grad is not None:

@@ -104,6 +104,7 @@ class TrainerConfig(BaseConfig):
     jumprelu_lr_factor: float = 1.0
     clip_grad_norm: float = 0.0
     clip_grad_norm_type: Literal["rms", "global"] = "rms"
+    clip_grad_upcast: bool = True
     feature_sampling_window: int = 1000
     total_training_tokens: int = 300_000_000
 
@@ -644,6 +645,7 @@ class Trainer:
                             ],
                             max_norm=self.cfg.clip_grad_norm if self.cfg.clip_grad_norm > 0 else math.inf,
                             norm_type=self.cfg.clip_grad_norm_type,
+                            upcast_grads=self.cfg.clip_grad_upcast,
                         )
 
                     if not self.cfg.skip_metrics_calculation:
